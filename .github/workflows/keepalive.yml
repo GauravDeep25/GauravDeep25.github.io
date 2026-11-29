@@ -2,8 +2,8 @@ name: Supabase Keep-Alive Cron
 
 on:
   schedule:
-    # Runs every day at 00:00 UTC
-    - cron: '0 0 * * *'
+    # Runs every day at 03:17 UTC (off-peak to avoid midnight UTC runner delays)
+    - cron: '17 3 * * *'
   # Allow manual triggering from the GitHub Actions tab
   workflow_dispatch:
 
@@ -16,12 +16,28 @@ jobs:
           SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           SUPABASE_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
         run: |
+          SUPABASE_URL="${SUPABASE_URL//[[:space:]]/}"
+          SUPABASE_URL="${SUPABASE_URL%/}"
+          SUPABASE_KEY="${SUPABASE_KEY//[[:space:]]/}"
+
           if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_KEY" ]; then
-            echo "Supabase secrets are not set! Skipping ping."
+            echo "Supabase secrets (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY) are not set!"
             exit 1
           fi
+
           echo "Pinging Supabase REST API to prevent pausing..."
-          curl -s -o /dev/null -w "%{http_code}" "$SUPABASE_URL/rest/v1/profile?select=id" \
+          HTTP_CODE=$(curl -sS --retry 3 --retry-delay 5 --max-time 20 \
+            -o /tmp/supabase_ping.json \
+            -w "%{http_code}" \
+            "$SUPABASE_URL/rest/v1/profile?select=id&limit=1" \
             -H "apikey: $SUPABASE_KEY" \
-            -H "Authorization: Bearer $SUPABASE_KEY"
-          echo " - Ping complete!"
+            -H "Authorization: Bearer $SUPABASE_KEY")
+
+          echo "Response HTTP status: $HTTP_CODE"
+          if [ "$HTTP_CODE" -lt 200 ] || [ "$HTTP_CODE" -ge 300 ]; then
+            echo "Supabase ping failed!"
+            cat /tmp/supabase_ping.json || true
+            exit 1
+          fi
+
+          echo "Ping complete!"
